@@ -1,40 +1,48 @@
 name: Daily Autonomous Cash Agent
 
 on:
-  workflow_dispatch: # Permet de lancer le workflow manuellement depuis GitHub
-  schedule:
-    - cron: '0 8 * * *' # S'exécute automatiquement chaque jour à 08h00 UTC
+  workflow_dispatch: # Manual run only: avoid unexpected API usage or charges
 
 jobs:
   run-agents:
     runs-on: ubuntu-latest
-    
-    # Autorise le bot GitHub à publier/sauvegarder les fichiers dans le dépôt
     permissions:
       contents: write
 
     steps:
-      - name: 📥 Récupérer le code du dépôt
+      - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: 🐍 Configurer Python
+      - name: Set up Python
         uses: actions/setup-python@v5
         with:
-          python-version: '3.10'
+          python-version: '3.11'
 
-      - name: 📦 Installer les dépendances
-        run: |
-          pip install google-genai
+      - name: Install dependencies
+        run: python -m pip install --upgrade pip && pip install -r requirements.txt
 
-      - name: 🤖 Lancer l'orchestrateur d'agents
+      - name: Check API secret
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: |
-          python agent_orchestrator.py
+          if [ -z "$GEMINI_API_KEY" ]; then
+            echo "::error::GEMINI_API_KEY is not configured. No model requests were made."
+            exit 1
+          fi
 
-      - name: 🚀 Sauvegarder et pousser le rapport sur GitHub
+      - name: Run the report generator
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: python agent_orchestrator.py
+
+      - name: Commit generated report
         run: |
-          git config --global user.name "github-actions[bot]"
-          git config --global user.email "github-actions[bot]@users.noreply.github.com"
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
           git add reports/
-          git diff --quiet && git diff --staged --quiet || (git commit -m "🤖 Ajout automatique du rapport quotidien 0 DH" && git push)
+          if git diff --cached --quiet; then
+            echo "No report changes to commit."
+          else
+            git commit -m "Add generated zero-budget opportunity report"
+            git push
+          fi
